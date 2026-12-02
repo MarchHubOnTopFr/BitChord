@@ -476,7 +476,7 @@ fun SettingsScreen(
                 // What the row opens is the scrobbling screen, so the services it
                 // signs into are worth typing at this field even though none of
                 // them is named on the row itself.
-                row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
+                row(accountTitle) {
                     val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn }
                     SettingsRow(
                         icon = SfIcons.Person,
