@@ -39,6 +39,23 @@ import com.music.azmusic.ui.components.backdrop.internal.ShapeProvider
 import com.music.azmusic.ui.components.backdrop.shadow.Shadow
 import androidx.compose.ui.unit.dp
 
+/**
+ * The page's gradient tone and how strongly it is applied. Provided by MainActivity;
+ * glass reads them so its tint leans toward the same colour as the background
+ * instead of staying neutral grey.
+ */
+val LocalGlassTone = staticCompositionLocalOf<androidx.compose.runtime.State<Color>?> { null }
+val LocalGlassToneStrength = staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
+
+/** [base] nudged toward the theme tone: enough to blend, not enough to colour the glass. */
+@Composable
+internal fun blendedGlassTint(base: Color): Color {
+    val tone = LocalGlassTone.current?.value ?: return base
+    val strength = LocalGlassToneStrength.current?.value ?: 0f
+    if (strength <= 0.01f) return base
+    return androidx.compose.ui.graphics.lerp(base, tone, 0.22f * strength)
+}
+
 /** Whether the liquid glass nav bar is turned on — see [AppSettings.liquidGlass]. */
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
 
@@ -162,7 +179,7 @@ fun Modifier.lightweightLiquidGlass(
 
     return clip(shape)
         .background(
-            color = if (useGlass) glassTint.copy(alpha = SURFACE_OPACITY) else fallbackColor,
+            color = if (useGlass) blendedGlassTint(glassTint).copy(alpha = SURFACE_OPACITY) else fallbackColor,
             shape = shape,
         )
         .then(
@@ -246,7 +263,7 @@ fun Modifier.liquidGlass(
     } else {
         Color(0xFF121212)
     }
-    val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = SURFACE_OPACITY)
+    val surfaceTintColor = surfaceTint ?: blendedGlassTint(themeTint).copy(alpha = SURFACE_OPACITY)
 
     // azmusic-glass-v2
     // --- tetesan air saat ditahan: tekanan masuk + riak, tanpa menelan sentuhan ---

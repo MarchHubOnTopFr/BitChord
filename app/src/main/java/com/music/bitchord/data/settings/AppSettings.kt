@@ -541,13 +541,13 @@ object AppSettings {
     val disableBlendEffects = MutableStateFlow(false)
 
     /** Real backdrop-sampled glass (blur, lens refraction) on the floating nav bar, Android 12+ only. */
-    val liquidGlass = MutableStateFlow(false)
+    val liquidGlass = MutableStateFlow(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
 
     /** Warna aksen tema pilihan pengguna (ARGB). 0 berarti bawaan. */
     val accentColor = MutableStateFlow(0)
 
     /** Tema mengikuti warna sampul lagu yang sedang diputar. */
-    val adaptiveTheme = MutableStateFlow(false)
+    val adaptiveTheme = MutableStateFlow(true)
 
     /** Sampul lagu yang sedang diputar. Tidak disimpan; hanya untuk tema adaptif. */
     val nowPlayingArtwork = MutableStateFlow<String?>(null)
@@ -1142,9 +1142,9 @@ object AppSettings {
         smartVersionAlignment.value = prefs.getBoolean(KEY_SMART_VERSION_ALIGNMENT, true)
         reduceDynamicBlur.value = prefs.getBoolean(KEY_REDUCE_BLUR, false)
         disableBlendEffects.value = prefs.getBoolean(KEY_DISABLE_BLEND_EFFECTS, false)
-        liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, false)
+        liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
         accentColor.value = prefs.getInt("accent_color", 0)
-        adaptiveTheme.value = prefs.getBoolean("adaptive_theme", false)
+        adaptiveTheme.value = prefs.getBoolean("adaptive_theme", true)
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, false)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)

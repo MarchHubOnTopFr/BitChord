@@ -283,6 +283,8 @@ import com.music.azmusic.ui.components.FrostedTopBar
 import com.music.azmusic.ui.components.LastfmLoginAlert
 import com.music.azmusic.ui.components.LocalAppBackdrop
 import com.music.azmusic.ui.components.LocalLiquidGlassEnabled
+import com.music.azmusic.ui.components.LocalGlassTone
+import com.music.azmusic.ui.components.LocalGlassToneStrength
 import com.music.azmusic.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.azmusic.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.azmusic.ui.components.backdrop.backdrops.rememberLayerBackdrop
@@ -518,6 +520,8 @@ class MainActivity : AppCompatActivity() {
                 CompositionLocalProvider(
                     LocalOverscrollFactory provides iosOverscrollFactory,
                     LocalLiquidGlassEnabled provides liquidGlassEnabled,
+                    LocalGlassTone provides toneState,
+                    LocalGlassToneStrength provides strengthState,
                     LocalAppBackdrop provides appBackdrop,
                     // UI sedikit lebih besar dari bawaan. Ubah angkanya untuk menyesuaikan.
                     LocalDensity provides scaledDensity,
