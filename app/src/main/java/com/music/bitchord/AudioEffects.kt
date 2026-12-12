@@ -4,12 +4,6 @@ import android.app.Activity
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,14 +15,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.music.azmusic.ui.theme.rememberArtworkPalette
+import com.music.azmusic.ui.theme.AzmusicTheme
+import com.music.azmusic.data.settings.ThemeMode
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +64,9 @@ import com.music.azmusic.playback.rememberMediaController
 import com.music.azmusic.playback.rememberPlayerState
 import com.music.azmusic.data.settings.AppSettings
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import com.music.azmusic.ui.rememberIsForeground
+import androidx.compose.ui.graphics.lerp
 import java.util.Locale
 import kotlin.math.ln
 import kotlin.math.pow
@@ -75,14 +79,42 @@ fun Activity.showSoundEffects() = addOverlay(fullScreen = false) { SoundEffectsD
 fun Activity.showAmbientMode() = addOverlay(fullScreen = true) { AmbientMode(it) }
 
 private fun Activity.addOverlay(fullScreen: Boolean, content: @Composable (dismiss: () -> Unit) -> Unit) {
-    val overlay = ComposeView(this)
-    val dismiss: () -> Unit = { (overlay.parent as? ViewGroup)?.removeView(overlay) }
-    overlay.setContent { content(dismiss) }
+    val overlayTag = "bitchord-audio-overlay"
+    val root = window.decorView as? ViewGroup
+    // Repeated menu taps must not stack fullscreen overlays or retain players.
+    root?.findViewWithTag<ComposeView>(overlayTag)?.let { previous ->
+        (previous.parent as? ViewGroup)?.removeView(previous)
+        previous.disposeComposition()
+    }
+    val overlay = ComposeView(this).apply { tag = overlayTag }
+    overlay.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+    val dismiss: () -> Unit = {
+        (overlay.parent as? ViewGroup)?.removeView(overlay)
+        overlay.disposeComposition()
+    }
+    overlay.setContent {
+        val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
+        val font by AppSettings.appFont.collectAsStateWithLifecycle()
+        val accent by AppSettings.accentColor.collectAsStateWithLifecycle()
+        val dark = when (theme) {
+            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+        val adaptive by AppSettings.adaptiveTheme.collectAsStateWithLifecycle()
+        val cover by AppSettings.nowPlayingArtwork.collectAsStateWithLifecycle()
+        val palette = rememberArtworkPalette(if (adaptive) cover else null, dark = dark, animate = false)
+        val themeAccent = if (adaptive && cover != null) palette.accent else accent.takeIf { it != 0 }?.let { Color(it) }
+        AzmusicTheme(darkTheme = dark, font = font, accent = themeAccent) {
+            content(dismiss)
+        }
+    }
     val size = if (fullScreen) ViewGroup.LayoutParams.MATCH_PARENT else 1
     addContentView(overlay, ViewGroup.LayoutParams(size, size))
 }
 
-private fun indonesian() = Locale.getDefault().language == "id"
+@Composable
+private fun indonesian() = LocalConfiguration.current.locales.get(0)?.language == "id"
 
 private class SoundStyle(
     val nameId: String,
@@ -102,6 +134,7 @@ private val SOUND_STYLES = listOf(
 
 private fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.005f
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SoundEffectsDialog(onDismiss: () -> Unit) {
     val id = indonesian()
@@ -109,11 +142,16 @@ internal fun SoundEffectsDialog(onDismiss: () -> Unit) {
     val pitch by AppSettings.playbackPitch.collectAsStateWithLifecycle()
     val semitones = (12.0 * ln(pitch.toDouble()) / ln(2.0)).roundToInt()
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(if (id) "Efek suara" else "Sound effects") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+                Text(if (id) "Studio suara" else "Sound studio", style = MaterialTheme.typography.headlineLarge)
+                Text(if (id) "Sesuaikan nuansa lagu favoritmu" else "Make your favourites feel like you",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(20.dp))
                 SOUND_STYLES.forEach { style ->
                     val selected = near(speed, style.speed) && near(pitch, style.pitch)
                     Row(
@@ -123,7 +161,10 @@ internal fun SoundEffectsDialog(onDismiss: () -> Unit) {
                                 AppSettings.setPlaybackSpeed(style.speed)
                                 AppSettings.setPlaybackPitch(style.pitch)
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = selected, onClick = null)
@@ -150,16 +191,16 @@ internal fun SoundEffectsDialog(onDismiss: () -> Unit) {
                     onMinus = { AppSettings.setPlaybackPitch(2.0.pow((semitones - 1).coerceIn(-12, 12) / 12.0).toFloat()) },
                     onPlus = { AppSettings.setPlaybackPitch(2.0.pow((semitones + 1).coerceIn(-12, 12) / 12.0).toFloat()) },
                 )
+                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        AppSettings.setPlaybackSpeed(1f)
+                        AppSettings.setPlaybackPitch(1f)
+                    }) { Text(if (id) "Atur ulang" else "Reset") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text(if (id) "Selesai" else "Done") }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                AppSettings.setPlaybackSpeed(1f)
-                AppSettings.setPlaybackPitch(1f)
-            }) { Text(if (id) "Atur ulang" else "Reset") }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
-    )
+    }
 }
 
 @Composable
@@ -177,40 +218,66 @@ private fun AmbientMode(onExit: () -> Unit) {
     val activity = LocalContext.current as Activity
     val controller = rememberMediaController()
     val song = rememberPlayerState(controller).song
+    val foreground = rememberIsForeground()
+    val palette = rememberArtworkPalette(song?.thumbnailUrl, dark = true, animate = false)
     BackHandler(onBack = onExit)
 
-    DisposableEffect(Unit) {
+    DisposableEffect(activity, foreground) {
+        // An overlay composition can survive onStop. Do not leave its window
+        // overrides active, or keep its clock running, while the app is hidden.
+        if (!foreground) return@DisposableEffect onDispose { }
         val window = activity.window
+        val keptScreenOn = window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        val originalBehavior = WindowCompat.getInsetsController(window, window.decorView).systemBarsBehavior
+        val originalBrightness = window.attributes.screenBrightness
+        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+        val statusVisible = insets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
+        val navigationVisible = insets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val systemBrightness = android.provider.Settings.System.getInt(
+            activity.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128,
+        ) / 255f
+        val currentBrightness = originalBrightness.takeIf { it >= 0f } ?: systemBrightness
+        // Dimming must not brighten a device already below the ambient target.
+        window.attributes = window.attributes.apply { screenBrightness = currentBrightness.coerceIn(0f, 0.12f) }
         val bars = WindowCompat.getInsetsController(window, window.decorView)
+        val lightStatusIcons = bars.isAppearanceLightStatusBars
+        val lightNavigationIcons = bars.isAppearanceLightNavigationBars
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = false
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            bars.show(WindowInsetsCompat.Type.systemBars())
+            if (!keptScreenOn) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window.attributes = window.attributes.apply { screenBrightness = originalBrightness }
+            bars.systemBarsBehavior = originalBehavior
+            bars.isAppearanceLightStatusBars = lightStatusIcons
+            bars.isAppearanceLightNavigationBars = lightNavigationIcons
+            if (statusVisible) bars.show(WindowInsetsCompat.Type.statusBars()) else bars.hide(WindowInsetsCompat.Type.statusBars())
+            if (navigationVisible) bars.show(WindowInsetsCompat.Type.navigationBars()) else bars.hide(WindowInsetsCompat.Type.navigationBars())
         }
     }
 
-    val clock by produceState("") {
-        val format = java.text.SimpleDateFormat("HH.mm", Locale.getDefault())
-        while (true) {
+    val clock by produceState("", foreground) {
+        if (!foreground) return@produceState
+        val format = android.text.format.DateFormat.getTimeFormat(activity)
+        while (isActive) {
             value = format.format(java.util.Date())
-            delay(1_000)
+            delay(60_000 - System.currentTimeMillis() % 60_000)
         }
     }
-    val drift by rememberInfiniteTransition(label = "ambient").animateFloat(
-        initialValue = -1f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(40_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "drift",
-    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF0B1B24), Color(0xFF04090D))))
+            .background(Brush.verticalGradient(listOf(
+                lerp(Color(0xFF0B1018), palette.accent, 0.22f), Color(0xFF040609),
+            )))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onExit),
     ) {
+        TextButton(onClick = onExit, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)) {
+            Text(if (indonesian()) "Keluar dari ambient" else "Exit ambient", color = Color.White.copy(alpha = 0.7f))
+        }
         Text(
             text = clock,
             color = Color.White.copy(alpha = 0.75f),
@@ -219,18 +286,18 @@ private fun AmbientMode(onExit: () -> Unit) {
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 24.dp, end = 28.dp),
         )
         Column(
-            modifier = Modifier.align(Alignment.Center).offset(x = (drift * 6f).dp, y = (drift * 4f).dp),
+            modifier = Modifier.align(Alignment.Center).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AsyncImage(
                 model = song?.thumbnailUrl.artworkAt(800),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth(0.84f).aspectRatio(1f).clip(RoundedCornerShape(32.dp)),
+                modifier = Modifier.fillMaxWidth(0.65f).sizeIn(maxWidth = 360.dp, maxHeight = 360.dp).aspectRatio(1f).clip(RoundedCornerShape(32.dp)),
             )
             Spacer(Modifier.height(36.dp))
             Text(
-                text = song?.title.orEmpty(),
+                text = song?.title ?: if (indonesian()) "Belum ada musik" else "Nothing playing",
                 color = Color.White,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,

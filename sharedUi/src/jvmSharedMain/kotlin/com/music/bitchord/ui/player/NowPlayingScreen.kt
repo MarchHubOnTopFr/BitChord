@@ -338,12 +338,15 @@ private fun PlayerMeshBackdrop(
     modifier: Modifier = Modifier,
     ambient: AutoMixAmbient,
     entry: QueueEntryIdentity?,
+    motionEnabled: Boolean,
 ) {
     val seed = ambient.incoming?.mesh
     val snapKey = rememberAmbientSnapKey(ambient.snapKey(seed != null))
     val mix = ambient.mixFor(seed != null)
     val url = imageUrl ?: ambient.incoming?.resolvedUrl
+    // Palette/mesh extraction is already throttled by Canvas frame capture.
     val frame = canvasFrame()
+    val motion = rememberPlayerBackdropMotion(motionEnabled && ambient.mixFor(true) == null, frame != null)
     val mesh = key(entry ?: trackKey, snapKey) { rememberArtworkMesh(url, frame, ART_PX, seed, canvasKey) }
     val currentSeamTarget by rememberUpdatedState(seamTarget)
     val seam = remember { Animatable(Snapshot.withoutReadObservation { seamTarget() }, Dp.VectorConverter) }
@@ -362,7 +365,7 @@ private fun PlayerMeshBackdrop(
         ArtworkMeshBackdrop(
             mesh = mesh,
             seam = { seam.value },
-            modifier = modifier.graphicsLayer { this.alpha = alpha() },
+            modifier = modifier.then(motion).graphicsLayer { this.alpha = alpha() },
             mix = mix,
             currentIsOutgoing = entry == mix?.outgoing,
             directSelection = ambient.direct,
@@ -381,19 +384,22 @@ private fun LegacyMeshBackdrop(
     modifier: Modifier,
     ambient: AutoMixAmbient,
     entry: QueueEntryIdentity?,
+    motionEnabled: Boolean,
 ) {
     val url = imageUrl ?: ambient.incoming?.resolvedUrl
     val settled = ambient.incoming?.palette
     val requestedSnap = ambient.snapKey(settled != null)
     val snapKey = rememberAmbientSnapKey(requestedSnap)
     val seed = settled ?: cachedArtworkPalette(url).takeIf { ambient.cancelled || ambient.direct != null }
+    // Palette/mesh extraction is already throttled by Canvas frame capture.
     val frame = canvasFrame()
+    val motion = rememberPlayerBackdropMotion(motionEnabled && ambient.mixFor(true) == null, frame != null)
     val palette = key(snapKey) { rememberArtworkColors(url, frame, seed, canvasKey) }
     val mix = ambient.mixFor(settled != null)
     MeshGradientBackground(
         palette = palette,
         trackKey = trackKey,
-        modifier = modifier,
+        modifier = modifier.then(motion),
         mix = mix,
         snapKey = snapKey,
         settled = requestedSnap != null,
@@ -1143,8 +1149,10 @@ fun NowPlayingScreen(
     val canvasRendered = canvasSurfaceRendered && !staticCanvasMix
     RememberDisplayedAutoMixCanvas(canvasPair, coverEntry, canvas, canvasRendered)
     var canvasFrame by remember(coverEntry, remoteArt, canvas?.url) { mutableStateOf<ImageBitmap?>(null) }
+    var musicVideoFrame by remember(coverEntry, videoMode) { mutableStateOf<ImageBitmap?>(null) }
     val canvasOwnsAmbient = pair?.started != true
-    val ambientCanvasKey = canvas?.url?.takeIf { canvasOwnsAmbient }?.let { Triple(coverEntry, remoteArt, it) }
+    val ambientCanvasKey = if (videoMode) Triple(coverEntry, remoteArt, "music-video")
+        else canvas?.url?.takeIf { canvasOwnsAmbient }?.let { Triple(coverEntry, remoteArt, it) }
     // Spotify's phone presentation starts with the full control deck over its
     // video. It leaves on a Canvas tap, or after the optional idle timeout.
     var spotifyCanvasControlsOpen by remember(canvas?.url) { mutableStateOf(true) }
@@ -2612,6 +2620,7 @@ fun NowPlayingScreen(
                     },
                     lyricsPane = {
                         LandscapeLyricsPane(
+                emptyActions = { GuitarChordPanel(song.videoId, song.title, song.artist) },
                             hasLyrics = lyricsTranslation.displayedLyrics.isNotEmpty(),
                             placeholder = if (lyricsUnavailable) {
                                 stringResource(Res.string.lyrics_not_available)
@@ -2662,6 +2671,8 @@ fun NowPlayingScreen(
                                     lines = lyrics.orEmpty(),
                                     subLines = lyricsTranslation.subLines,
                                     trackKey = song.videoId,
+                                    trackTitle = song.title,
+                                    trackArtist = song.artist,
                                     playhead = lyricsPlayhead,
                                     looking = !lyricsUnavailable,
                                     isPlaying = isPlaying && position.advancing,
@@ -2756,15 +2767,14 @@ fun NowPlayingScreen(
                         .hazeSource(playerHaze, zIndex = -1f),
                 ) {
                     if (legacyMeshBackdrop) {
-                        // v1.5's backdrop, restored verbatim: no seam, because the blobs
-                        // are not anchored to anything on screen — they fill the player and
-                        // the artwork simply sits on top of them. Keyed on the track, so
-                        // they drift when the player opens and on every skip, then rest.
+                        // Legacy blobs follow the clip palette too. A slow layer drift
+                        // keeps still artwork alive without re-blurring every frame.
                         LegacyMeshBackdrop(
+                            motionEnabled = isPlaying && !spotifyCanvasPresentation && fullArtworkBackdropAlpha < 1f,
                             ambient = ambient,
                             entry = coverEntry,
                             imageUrl = remoteArt,
-                            canvasFrame = { canvasFrame.takeIf { canvasOwnsAmbient } },
+                            canvasFrame = { (if (videoMode) musicVideoFrame else canvasFrame).takeIf { canvasOwnsAmbient } },
                             canvasKey = ambientCanvasKey,
                             trackKey = song.videoId,
                             modifier = Modifier
@@ -2783,11 +2793,12 @@ fun NowPlayingScreen(
                         // Stays mounted under a full-screen Spotify Canvas, undrawn, for
                         // a panel opening over it to find ready.
                         PlayerMeshBackdrop(
+                            motionEnabled = isPlaying && !spotifyCanvasPresentation && fullArtworkBackdropAlpha < 1f,
                             ambient = ambient,
                             entry = coverEntry,
                             trackKey = song.videoId,
                             imageUrl = remoteArt,
-                            canvasFrame = { canvasFrame.takeIf { canvasOwnsAmbient } },
+                            canvasFrame = { (if (videoMode) musicVideoFrame else canvasFrame).takeIf { canvasOwnsAmbient } },
                             canvasKey = ambientCanvasKey,
                             modifier = if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = -1f) else Modifier,
                             seamTarget = {
@@ -4113,6 +4124,11 @@ fun NowPlayingScreen(
                                     MusicVideoSurface(
                                         videoId = song.videoId,
                                         fit = !squareVideo,
+                                        onFrameCaptured = { musicVideoFrame = it },
+                                        refreshFrameEveryMs = if (
+                                            canvasOwnsAmbient && !lyricsOpen && !queueOpen && !queueDragging && !dockMoving &&
+                                            fullArtworkBackdropAlpha < 1f && (artworkMeshBackdrop || legacyMeshBackdrop)
+                                        ) MESH_REFRESH_MS else null,
                                         onRenderedChanged = { videoRendered = it },
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -4349,6 +4365,8 @@ fun NowPlayingScreen(
                                         lines = lyrics.orEmpty(),
                                         subLines = lyricsTranslation.subLines,
                                         trackKey = song.videoId,
+                                    trackTitle = song.title,
+                                    trackArtist = song.artist,
                                         playhead = lyricsPlayhead,
                                         looking = !lyricsUnavailable,
                                         isPlaying = isPlaying && position.advancing,

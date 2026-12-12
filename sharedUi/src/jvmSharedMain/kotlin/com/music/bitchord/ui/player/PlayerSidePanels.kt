@@ -72,6 +72,7 @@ fun LyricsSidePanel(
     Box(modifier) {
         Box(Modifier.fillMaxSize().hazeSource(haze)) {
             LandscapeLyricsPane(
+                emptyActions = { GuitarChordPanel(song.videoId, song.title, song.artist) },
                 hasLyrics = lyricsTranslation.displayedLyrics.isNotEmpty(),
                 placeholder = if (lyricsUnavailable) {
                     stringResource(Res.string.lyrics_not_available)
@@ -109,6 +110,8 @@ fun LyricsSidePanel(
                         lines = lyrics.orEmpty(),
                         subLines = lyricsTranslation.subLines,
                         trackKey = song.videoId,
+                                    trackTitle = song.title,
+                                    trackArtist = song.artist,
                         playhead = lyricsPlayhead,
                         looking = !lyricsUnavailable,
                         isPlaying = isPlaying && position.advancing,
