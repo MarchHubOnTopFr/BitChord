@@ -23,3 +23,34 @@ internal fun transposeChordPro(text: String, semitones: Int): String {
         "[${note(match.groupValues[1])}$suffix${if (bass.isNotEmpty()) "/${note(bass)}" else ""}]"
     }
 }
+
+internal data class ChordReadingLine(val text: String, val isChord: Boolean)
+
+private val chordAnchor = Regex("\\[([A-G](?:#|b)?(?:m|maj|min|dim|aug|sus|add|M|no|[0-9#+()°ø-])*(?:/[A-G](?:#|b)?)?)\\]")
+
+/** Keep both rows aligned when a long chord would collide with the next anchor. */
+internal fun chordProReadingLines(text: String): List<ChordReadingLine> = text.lines().flatMap { raw ->
+    val line = raw.replace("\t", "    ")
+    val lyrics = StringBuilder()
+    val chords = StringBuilder()
+    var end = 0
+    chordAnchor.findAll(line).forEach { match ->
+        lyrics.append(line.substring(end, match.range.first))
+        if (chords.isNotEmpty()) {
+            while (lyrics.length <= chords.length) lyrics.append(' ')
+        }
+        while (chords.length < lyrics.length) chords.append(' ')
+        chords.append(match.groupValues[1])
+        end = match.range.last + 1
+    }
+    lyrics.append(line.substring(end))
+    if (chords.isEmpty()) listOf(ChordReadingLine(line, false))
+    else buildList {
+        add(ChordReadingLine(chords.toString().trimEnd(), true))
+        if (lyrics.isNotBlank()) add(ChordReadingLine(lyrics.toString(), false))
+    }
+}
+
+/** ChordPro anchors are printed above their lyric column, never inside its text. */
+internal fun chordProAboveLyrics(text: String): String =
+    chordProReadingLines(text).joinToString("\n") { it.text }

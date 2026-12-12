@@ -1,6 +1,12 @@
 package com.music.azmusic.ui.player
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -27,7 +33,7 @@ import java.util.Locale
 
 /** Searches only when requested; never adds network work to startup or audio playback. */
 @Composable
-internal fun GuitarChordPanel(trackKey: String, title: String, artist: String, showButton: Boolean = true) {
+internal fun GuitarChordPanel(trackKey: String, title: String, artist: String, showButton: Boolean = true, enabled: Boolean? = null, onScrollingChange: (Boolean) -> Unit = {}) {
     val id = Locale.forLanguageTag(appLanguageTag()).language == "id"
     val uriHandler = LocalUriHandler.current
     val foreground = rememberIsForeground()
@@ -36,7 +42,19 @@ internal fun GuitarChordPanel(trackKey: String, title: String, artist: String, s
     var readerSize by rememberSaveable { mutableIntStateOf(14) }
     var scrollSpeed by rememberSaveable { mutableIntStateOf(1) }
     val readerScroll = rememberScrollState()
-    var open by rememberSaveable(trackKey) { mutableStateOf(false) }
+    val readerDragged by readerScroll.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(readerDragged, foreground) {
+        // Reading manually, or leaving the app, takes priority over auto-scroll.
+        if (readerDragged || !foreground) autoScroll = false
+    }
+    val scrollingCallback by rememberUpdatedState(onScrollingChange)
+    LaunchedEffect(readerScroll) {
+        snapshotFlow { readerScroll.isScrollInProgress }.collect { scrollingCallback(it) }
+    }
+    DisposableEffect(Unit) { onDispose { scrollingCallback(false) } }
+    var showTools by remember(trackKey) { mutableStateOf(false) }
+    var localOpen by rememberSaveable(trackKey) { mutableStateOf(false) }
+    val open = enabled ?: localOpen
     var shift by rememberSaveable(trackKey) { mutableIntStateOf(0) }
     var queryTitle by rememberSaveable(trackKey, title, artist) { mutableStateOf(title) }
     var queryArtist by rememberSaveable(trackKey, title, artist) { mutableStateOf(artist) }
@@ -117,96 +135,111 @@ internal fun GuitarChordPanel(trackKey: String, title: String, artist: String, s
             readerScroll.scrollBy(density * scrollSpeed * 0.6f)
         }
     }
-    if (showButton) TextButton(onClick = { open = true }) {
-        Text(if (id) "Chord gitar · Cari online" else "Guitar chords · Find online", color = chromeWhite(0.85f))
+    if (showButton) TextButton(onClick = { localOpen = !localOpen }) {
+        Text(if (id) "Chord gitar" else "Guitar chords", color = chromeWhite(0.85f))
     }
-    if (open) AlertDialog(
-        onDismissRequest = { open = false; autoScroll = false },
-        title = { Text(if (id) "Chord gitar" else "Guitar chords") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    if (open) {
+        CompositionLocalProvider(LocalContentColor provides chromeWhite(0.9f)) {
+            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(horizontal = 16.dp)) {
                 Text("$title · $artist", style = MaterialTheme.typography.titleSmall)
                 Text(if (id) "Pencarian multi-sumber · Versi komunitas, tidak tersinkron dengan audio."
                     else "Multi-source search · Community versions, not synced to audio.",
                     style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { editQuery = !editQuery }) {
-                    Text(if (id) "Koreksi judul / artis" else "Correct title / artist")
+                TextButton(onClick = { showTools = !showTools }) {
+                    Text(if (id) "Versi & pengaturan chord" else "Versions & chord settings")
                 }
-                if (editQuery) {
-                    OutlinedTextField(value = queryTitle, onValueChange = { queryTitle = it.take(200) },
-                        label = { Text(if (id) "Judul" else "Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = queryArtist, onValueChange = { queryArtist = it.take(100) },
-                        label = { Text(if (id) "Artis" else "Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    TextButton(onClick = {
-                        activeTitle = queryTitle.trim(); activeArtist = queryArtist.trim()
-                        searched = false; selected = null; chart = null; failed = false
-                        sourceFilter = null; shift = 0; retry++; editQuery = false
-                        automaticSelection = true; attemptedVersions = emptySet()
-                    }, enabled = queryTitle.isNotBlank()) { Text(if (id) "Cari" else "Search") }
-                }
-                Spacer(Modifier.height(12.dp))
-                if (searching || loading) {
-                    CircularProgressIndicator(Modifier.size(24.dp))
-                    Text(if (loading) { if (id) "Memuat versi chord…" else "Loading chord version…" }
-                        else (if (id) "Mencari: " else "Searching: ") + pending.joinToString { it.label })
-                }
-                if (failed || searchFailed) Text(if (id) "Tidak dapat memuat chord. Periksa koneksi atau coba lagi; sumber mungkin sedang membatasi akses."
-                    else "Could not load chords. Check your connection or retry; the source may be restricting access.")
-                if (unavailable.isNotEmpty()) Text(
-                    (if (id) "Sumber tidak tersedia: " else "Unavailable sources: ") + unavailable.joinToString { it.label },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (searched && versions.isEmpty() && !searchFailed) Text(if (id) "Chord belum ditemukan untuk lagu ini."
-                    else "No chord versions found for this song.")
-                if (versions.isNotEmpty()) {
-                    TextButton(onClick = { showVersions = !showVersions }) {
-                        Text((if (id) "Versi tersedia" else "Available versions") + " (${versions.size})")
+                if (chart == null || showTools) {
+                    TextButton(onClick = { editQuery = !editQuery }) {
+                        Text(if (id) "Koreksi judul / artis" else "Correct title / artist")
                     }
-                    if (showVersions || chart == null) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = sourceFilter == null, onClick = { sourceFilter = null },
-                                label = { Text(if (id) "Semua" else "All") })
-                            ChordSource.entries.forEach { source ->
-                                FilterChip(selected = sourceFilter == source, onClick = { sourceFilter = source },
-                                    label = { Text("${source.label} (${versions.count { it.source == source }})") })
-                            }
+                    if (editQuery) {
+                        OutlinedTextField(value = queryTitle, onValueChange = { queryTitle = it.take(200) },
+                            label = { Text(if (id) "Judul" else "Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = queryArtist, onValueChange = { queryArtist = it.take(100) },
+                            label = { Text(if (id) "Artis" else "Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = {
+                            activeTitle = queryTitle.trim(); activeArtist = queryArtist.trim()
+                            searched = false; selected = null; chart = null; failed = false
+                            sourceFilter = null; shift = 0; retry++; editQuery = false
+                            automaticSelection = true; attemptedVersions = emptySet()
+                        }, enabled = queryTitle.isNotBlank()) { Text(if (id) "Cari" else "Search") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (searching || loading) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                        Text(if (loading) { if (id) "Memuat versi chord…" else "Loading chord version…" }
+                            else (if (id) "Mencari: " else "Searching: ") + pending.joinToString { it.label })
+                    }
+                    if (failed || searchFailed) Text(if (id) "Tidak dapat memuat chord. Periksa koneksi atau coba lagi; sumber mungkin sedang membatasi akses."
+                        else "Could not load chords. Check your connection or retry; the source may be restricting access.")
+                    if (unavailable.isNotEmpty()) Text(
+                        (if (id) "Sumber tidak tersedia: " else "Unavailable sources: ") + unavailable.joinToString { it.label },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (searched && versions.isEmpty() && !searchFailed) Text(if (id) "Chord belum ditemukan untuk lagu ini."
+                        else "No chord versions found for this song.")
+                    if (versions.isNotEmpty()) {
+                        TextButton(onClick = { showVersions = !showVersions }) {
+                            Text((if (id) "Versi tersedia" else "Available versions") + " (${versions.size})")
                         }
-                        versions.filter { sourceFilter == null || it.source == sourceFilter }.forEach { version ->
-                            TextButton(onClick = { automaticSelection = false; selected = version; showVersions = false }) {
-                                Text("${if (selected == version) "✓ " else ""}${version.artist} — ${version.title} · ${version.source.label}${if (version.version.isNotBlank()) " · v${version.version}" else ""}")
+                        if (showVersions || chart == null) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = sourceFilter == null, onClick = { sourceFilter = null },
+                                    label = { Text(if (id) "Semua" else "All") })
+                                ChordSource.entries.forEach { source ->
+                                    FilterChip(selected = sourceFilter == source, onClick = { sourceFilter = source },
+                                        label = { Text("${source.label} (${versions.count { it.source == source }})") })
+                                }
+                            }
+                            versions.filter { sourceFilter == null || it.source == sourceFilter }.forEach { version ->
+                                TextButton(onClick = { automaticSelection = false; selected = version; showVersions = false }) {
+                                    Text("${if (selected == version) "✓ " else ""}${version.artist} — ${version.title} · ${version.source.label}${if (version.version.isNotBlank()) " · v${version.version}" else ""}")
+                                }
                             }
                         }
                     }
                 }
                 chart?.let { result ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { shift-- }, enabled = shift > -12,
-                            modifier = Modifier.semantics { contentDescription = if (id) "Turunkan chord satu semitone" else "Transpose chords down one semitone" }) { Text("−") }
-                        TextButton(onClick = { shift = 0 }) { Text("${if (shift > 0) "+" else ""}$shift st · Reset") }
-                        TextButton(onClick = { shift++ }, enabled = shift < 12,
-                            modifier = Modifier.semantics { contentDescription = if (id) "Naikkan chord satu semitone" else "Transpose chords up one semitone" }) { Text("+") }
-                    }
-                    Text(if (id) "Transpose hanya mengubah chord, bukan audio." else "Transpose changes chords, not audio.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { readerSize-- }, enabled = readerSize > 12,
-                            modifier = Modifier.semantics { contentDescription = if (id) "Perkecil teks chord" else "Decrease chord text size" }) { Text("A−") }
-                        TextButton(onClick = { readerSize++ }, enabled = readerSize < 24,
-                            modifier = Modifier.semantics { contentDescription = if (id) "Perbesar teks chord" else "Increase chord text size" }) { Text("A+") }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { scrollSpeed = scrollSpeed % 3 + 1 }) { Text("${scrollSpeed}×") }
-                        TextButton(onClick = { autoScroll = !autoScroll }, enabled = readerScroll.maxValue > 0) {
-                            Text(if (autoScroll) { if (id) "Jeda" else "Pause" }
-                                else { if (id) "Gulir" else "Scroll" })
+                    if (showTools) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { shift-- }, enabled = shift > -12,
+                                modifier = Modifier.semantics { contentDescription = if (id) "Turunkan chord satu semitone" else "Transpose chords down one semitone" }) { Text("−") }
+                            TextButton(onClick = { shift = 0 }) { Text("${if (shift > 0) "+" else ""}$shift st · Reset") }
+                            TextButton(onClick = { shift++ }, enabled = shift < 12,
+                                modifier = Modifier.semantics { contentDescription = if (id) "Naikkan chord satu semitone" else "Transpose chords up one semitone" }) { Text("+") }
+                        }
+                        Text(if (id) "Transpose hanya mengubah chord, bukan audio." else "Transpose changes chords, not audio.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { readerSize-- }, enabled = readerSize > 12,
+                                modifier = Modifier.semantics { contentDescription = if (id) "Perkecil teks chord" else "Decrease chord text size" }) { Text("A−") }
+                            TextButton(onClick = { readerSize++ }, enabled = readerSize < 24,
+                                modifier = Modifier.semantics { contentDescription = if (id) "Perbesar teks chord" else "Increase chord text size" }) { Text("A+") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { scrollSpeed = scrollSpeed % 3 + 1 }) { Text(if (id) "Kecepatan ${scrollSpeed}×" else "Speed ${scrollSpeed}×") }
+                            TextButton(onClick = { autoScroll = !autoScroll }, enabled = readerScroll.maxValue > 0) {
+                                Text(if (autoScroll) { if (id) "Jeda" else "Pause" }
+                                    else { if (id) "Gulir" else "Scroll" })
+                            }
                         }
                     }
                     SelectionContainer {
-                        Text(remember(result.text, shift) { transposeChordPro(result.text, shift) },
+                        val reading = remember(result.text, shift) {
+                            buildAnnotatedString {
+                                chordProReadingLines(transposeChordPro(result.text, shift)).forEachIndexed { index, line ->
+                                    if (index > 0) append("\n")
+                                    if (line.isChord) withStyle(SpanStyle(
+                                        color = Color(0xFFFFD68A), fontWeight = FontWeight.SemiBold,
+                                    )) { append(line.text) }
+                                    else append(line.text)
+                                }
+                            }
+                        }
+                        Text(reading,
                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
                             fontSize = readerSize.sp, lineHeight = (readerSize * 1.5f).sp,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)
-                                .verticalScroll(readerScroll).padding(vertical = 12.dp))
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 64.dp))
                     }
                 }
                 if (sourceOpenFailed) Text(if (id) "Tidak ada aplikasi yang dapat membuka tautan sumber."
@@ -216,17 +249,26 @@ internal fun GuitarChordPanel(trackKey: String, title: String, artist: String, s
                         Text((if (id) "Sumber / kredit: " else "Source / credits: ") + version.source.label)
                     }
                 }
+                TextButton(onClick = {
+                    if (chart == null && selected != null) retry++
+                    else {
+                        searched = false; selected = null; chart = null; retry++
+                        automaticSelection = true; attemptedVersions = emptySet()
+                    }
+                }, enabled = !searching && !loading) { Text(if (id) "Coba lagi" else "Retry") }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                if (chart == null && selected != null) { retry++ }
-                else {
-                    searched = false; selected = null; chart = null; retry++
-                    automaticSelection = true; attemptedVersions = emptySet()
-                }
-            }, enabled = !searching && !loading) { Text(if (id) "Coba lagi" else "Retry") }
-        },
-        confirmButton = { TextButton(onClick = { open = false; autoScroll = false }) { Text(if (id) "Selesai" else "Done") } },
-    )
+        }
+    }
+}
+
+/** Companion to the Latin/translation controls; toggles the inline lyric reader. */
+@Composable
+internal fun GuitarChordToggleButton(selected: Boolean, onClick: () -> Unit) {
+    val id = Locale.forLanguageTag(appLanguageTag()).language == "id"
+    FilledTonalIconToggleButton(checked = selected, onCheckedChange = { onClick() },
+        modifier = Modifier.size(48.dp).semantics {
+            contentDescription = if (id) "Chord gitar" else "Guitar chords"
+        }) {
+        Text("Chord", style = MaterialTheme.typography.labelSmall)
+    }
 }

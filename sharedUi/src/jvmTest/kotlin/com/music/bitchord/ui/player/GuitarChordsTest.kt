@@ -16,4 +16,29 @@ class GuitarChordsTest {
     @Test fun octavePreservesPitch() {
         assertEquals("[C] [Dm] [G7/B]", transposeChordPro("[C] [Dm] [G7/B]", 12))
     }
+    @Test fun chordAnchorsRenderAboveLyrics() {
+        assertEquals("C     Am\nHello world", chordProAboveLyrics("[C]Hello [Am]world"))
+    }
+    @Test fun sectionsAndPlainLyricsStayUnchanged() {
+        assertEquals("[Chorus]\nJust words", chordProAboveLyrics("[Chorus]\nJust words"))
+    }
+    @Test fun instrumentalAndSlashChordsRemainReadable() {
+        assertEquals("G/B Am7", chordProAboveLyrics("[G/B] [Am7]"))
+        assertEquals("D     Bm\nHello world", chordProAboveLyrics(transposeChordPro("[C]Hello [Am]world", 2)))
+    }
+    @Test fun longChordDoesNotDetachNextChordFromItsWord() {
+        assertEquals("Cmaj7 G\na     b", chordProAboveLyrics("[Cmaj7]a[G]b"))
+        assertEquals("C G Am\nx y z", chordProAboveLyrics("[C]x[G]y[Am]z"))
+    }
+    @Test fun readingLinesDistinguishChordsFromLyricsAndKeepBlankLines() {
+        assertEquals(listOf(
+            ChordReadingLine("[Verse]", false),
+            ChordReadingLine("C", true),
+            ChordReadingLine("Hello", false),
+            ChordReadingLine("", false),
+        ), chordProReadingLines("[Verse]\n[C]Hello\n"))
+    }
+    @Test fun tabStopsAreExpandedConsistentlyInBothRows() {
+        assertEquals("    C\n    Hello", chordProAboveLyrics("\t[C]Hello"))
+    }
 }
